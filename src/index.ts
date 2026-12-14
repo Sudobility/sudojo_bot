@@ -1,6 +1,6 @@
 /**
  * Entry point for Sudoku Hint Bot
- * Sets up restify HTTP server for Bot Framework
+ * Sets up the HTTP server for Bot Framework
  */
 
 import {
@@ -10,20 +10,16 @@ import {
   ConversationState,
   UserState,
 } from 'botbuilder';
-import restify from 'restify';
 import { SudokuHintBot } from './bot.js';
 import { MainDialog } from './dialogs/mainDialog.js';
 import { OCRService } from './services/ocrService.js';
 import { SolverService } from './services/solverService.js';
 import { t } from './i18n/index.js';
+import { createBotServer } from './server.js';
 
 // Load environment variables
-const PORT = process.env.PORT || 3978;
+const PORT = Number(process.env.PORT) || 3978;
 const SOLVER_API_URL = process.env.SOLVER_API_URL || 'http://localhost:3000';
-
-// Create HTTP server
-const server = restify.createServer();
-server.use(restify.plugins.bodyParser());
 
 // Bot Framework authentication
 const botFrameworkAuth = new ConfigurationBotFrameworkAuthentication({
@@ -64,15 +60,10 @@ const mainDialog = new MainDialog(ocrService, solverService);
 // Create bot
 const bot = new SudokuHintBot(conversationState, userState, mainDialog);
 
-// Listen for incoming requests
-server.post('/api/messages', async (req, res) => {
-  await adapter.process(req, res, context => bot.run(context));
-});
-
-// Health check endpoint
-server.get('/health', (_req, res, next) => {
-  res.send(200, { status: t('server.healthStatus'), name: t('server.healthName') });
-  next();
+// HTTP server: POST /api/messages for incoming activities, GET /health
+const server = createBotServer({
+  onMessage: (req, res) => adapter.process(req, res, context => bot.run(context)),
+  health: () => ({ status: t('server.healthStatus'), name: t('server.healthName') }),
 });
 
 // Start server

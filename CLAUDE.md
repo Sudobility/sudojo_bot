@@ -11,7 +11,7 @@ photo of a Sudoku; the bot sends it to **sudojo_api** for OCR (`POST /api/v1/ocr
 it through the same API's solver proxy, then walks through step-by-step hints rendered as PNG boards
 inside Adaptive Cards. There is no local OCR engine. It ships as a Docker image only (no npm publish).
 
-**Stack:** Bun · TypeScript 5 strict (ESM) · `botbuilder`/`botbuilder-dialogs` 4.23 · restify 11 ·
+**Stack:** Bun · TypeScript 5 strict (ESM) · `botbuilder`/`botbuilder-dialogs` 4.23 · `node:http` ·
 `@napi-rs/canvas` · `@sudobility/sudojo_client` · i18next 26 · Adaptive Cards 1.5 · ESLint 9 + typescript-eslint 8 · Prettier 3.
 
 ## Commands
@@ -28,7 +28,7 @@ inside Adaptive Cards. There is no local OCR engine. It ships as a Docker image 
 | `bun run format` | `prettier --write src` | `prettier --check src` clean |
 | `bun run build` | `tsc` → `dist/` (gitignored; runtime uses `src/`, so this is an emit check) | passes |
 | `bun run clean` | `rm -rf dist` | |
-| `bun run test:unit` | `bun test` — all tests are fast unit tests (81 tests, ~1s, offline) | 81 pass |
+| `bun run test:unit` | `bun test` — all tests are fast unit tests (95 tests, ~1s, offline; `server.test.ts` uses loopback HTTP) | 95 pass |
 | `bun run test:watch` | `bun test --watch` | |
 | `bun run sync:hint-headings` | Copies the `headings` tree from `../sudojo_app/public/locales/en/hints.json` into `src/i18n/locales/en.headings.json` (optional arg: another hints.json path) | passes |
 
@@ -40,7 +40,7 @@ Packages** (`.npmrc` scopes `@sudobility` to `npm.pkg.github.com`); `bun install
 ## Architecture
 
 ```
-POST /api/messages ─► restify (src/index.ts) ─► CloudAdapter (ConfigurationBotFrameworkAuthentication)
+POST /api/messages ─► node:http (src/server.ts) ─► CloudAdapter (ConfigurationBotFrameworkAuthentication)
                                                    │
                                      SudokuHintBot.run()  (src/bot.ts, ActivityHandler)
                                      ├─ onMembersAdded ─► createWelcomeCard()
@@ -98,7 +98,8 @@ Handlers return the conversation data (a new object when it changed); `bot.ts` s
 
 ```
 src/
-├── index.ts               # restify server, adapter, storage, DI wiring, /health
+├── index.ts               # adapter, storage, DI wiring; starts the server
+├── server.ts              # node:http server: POST /api/messages, GET /health (+ test)
 ├── bot.ts                 # SudokuHintBot (ActivityHandler)
 ├── dialogs/               # mainDialog.ts (live); hintDialog.ts, puzzleUploadDialog.ts (dormant)
 ├── services/              # ocrService, solverService, imageService, boardRenderer, networkClient (+ *.test.ts)
@@ -162,6 +163,11 @@ Hosting goes through `sudobility_dockerized` (see docs/DEPLOYMENT.md).
 
 ## Gotchas
 
+- **Do not add restify back (or anything that imports `spdy`).** restify loads `spdy` → `handle-thing`,
+  which calls `process.binding('stream_wrap')` at import time; Bun does not implement it, so the
+  process dies on startup. That crash-looped the container in production. `src/server.ts` is a small
+  `node:http` server instead: it parses the JSON body and hands `CloudAdapter.process()` the
+  `status()`/`send()`/`end()` response shape it expects.
 - **OCR is server-side.** `OCRService` (`src/services/ocrService.ts`) is a stateless wrapper over
   `SudojoClient.extractOcr()`; its constructor takes `(baseUrl, token = '')` and `src/index.ts` passes
   `SOLVER_API_URL` and `''`. sudojo_api serves both the solver proxy and the unauthenticated OCR route.
